@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pothole Spotter</title>
+<meta name="claude:search" content="A phone web app that detects potholes while you ride, using the accelerometer and GPS. It merges repeat hits within 10 m, plots them on a simple map, ranks the worst spots and gives a report to send to BBMP. Similar to Street Bump.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f3f1ec;--card:#fff;--fg:#1d2430;--mut:#6b7380;--line:#d9d6cd;--acc:#1f6f5c;--accfg:#fff;--bad:#c8402a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14181f;--card:#1e242e;--fg:#eceff4;--mut:#98a1b0;--line:#323a47;--acc:#4cc2a3;--accfg:#08231c;--bad:#ff7a5c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14181f;--card:#1e242e;--fg:#eceff4;--mut:#98a1b0;--line:#323a47;--acc:#4cc2a3;--accfg:#08231c;--bad:#ff7a5c;color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:560px;margin-inline:auto;padding:12px 14px 90px}
+h1{font-size:22px;margin:6px 0 2px;letter-spacing:-.01em}
+.sub{color:var(--mut);margin:0 0 12px;font-size:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.tabs{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));max-width:560px;margin:auto;z-index:5}
+.tabs button{flex:1;background:none;border:0;color:var(--mut);font:600 15px inherit;padding:10px;border-radius:10px}
+.tabs button.on{color:var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent)}
+.go{width:100%;padding:18px;font:700 20px inherit;border:0;border-radius:14px;background:var(--acc);color:var(--accfg)}
+.go.stop{background:var(--bad);color:#fff}
+.btn{padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);font:600 14px inherit}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0}
+.stat{text-align:center;padding:10px 4px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.stat b{display:block;font-size:24px}.stat span{font-size:12px;color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chip{font-size:13px;padding:4px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mut)}
+.chip.ok{color:var(--acc);border-color:var(--acc)}.chip.err{color:var(--bad);border-color:var(--bad)}
+.meter{height:12px;background:var(--line);border-radius:6px;overflow:hidden;margin:6px 0 4px}
+.meter i{display:block;height:100%;width:0;background:var(--acc);transition:width .08s}
+label{display:block;font-size:14px;margin:12px 0 4px;color:var(--mut)}
+select,input[type=range]{width:100%}
+select{padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:16px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+canvas{width:100%;height:340px;border-radius:12px;border:1px solid var(--line);display:block;touch-action:manipulation}
+.item{display:flex;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.item:last-child{border:0}.item small{color:var(--mut);display:block}
+.item a{color:var(--acc)}.x{background:none;border:0;color:var(--bad);font-size:13px;padding:4px}
+textarea{width:100%;height:110px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg);font:12px monospace;padding:8px}
+#toast{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top,0px));transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:99px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:90%}
+#toast.on{opacity:1}
+.hide{display:none}
+</style>
+</head>
+<body>
+<h1>Pothole Spotter</h1>
+<p class="sub">Ride with your phone mounted. Potholes are found and pinned automatically.</p>
+
+<section id="t-ride">
+  <button class="go" id="go">Start ride</button>
+  <div class="stats">
+    <div class="stat"><b id="sSpeed">–</b><span>km/h</span></div>
+    <div class="stat"><b id="sRide">0</b><span>this ride</span></div>
+    <div class="stat"><b id="sAll">0</b><span>total spots</span></div>
+  </div>
+  <div class="chips"><span class="chip" id="cGps">GPS off</span><span class="chip" id="cSen">Sensor off</span></div>
+  <p class="sub" id="diag"></p>
+  <div class="card">
+    Road vibration
+    <div class="meter"><i id="meter"></i></div>
+    <small class="sub" id="lastHit">No pothole detected yet.</small>
+  </div>
+  <div class="card">
+    <label for="veh" style="margin-top:0">Vehicle</label>
+    <select id="veh"><option value="bike">Two-wheeler</option><option value="auto">Auto / small vehicle</option><option value="car">Car</option></select>
+    <label for="sens">Sensitivity: <span id="sensV"></span></label>
+    <input type="range" id="sens" min="1" max="10">
+    <label class="row" style="color:var(--fg)"><input type="checkbox" id="needSpeed"> Ignore readings below 10 km/h</label>
+    <div class="row" style="margin-top:10px"><button class="btn" id="test">Add test pothole</button></div>
+  </div>
+  <p class="sub">Tip: use a handlebar or dashboard mount. A phone in a pocket gives noisy readings. Open this page in your phone’s browser and allow motion and location access.</p>
+</section>
+
+<section id="t-map" class="hide">
+  <canvas id="map"></canvas>
+  <p class="sub">Tap a dot for details. Bigger and redder means more repeat hits. Blue is you.</p>
+  <div class="card hide" id="sel"></div>
+</section>
+
+<section id="t-rep" class="hide">
+  <div class="card"><b>Worst spots first</b><div id="list"></div></div>
+  <div class="card">
+    <b>Report for BBMP / GBA</b>
+    <p class="sub">Copy this list and attach your photos when you submit.</p>
+    <textarea id="csv" readonly></textarea>
+    <div class="row" style="margin-top:8px"><button class="btn" id="copy">Copy report</button><button class="btn" id="clear">Clear all</button></div>
+  </div>
+</section>
+
+<nav class="tabs"><button data-t="ride" class="on">Ride</button><button data-t="map">Map</button><button data-t="rep">Report</button></nav>
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id), KEY='pothole-spotter-v1';
+let S={pts:[],cfg:{veh:'bike',sens:5,needSpeed:true}};
+try{const r=JSON.parse(localStorage.getItem(KEY)||'null');if(r){S.pts=r.pts||[];S.cfg=Object.assign(S.cfg,r.cfg)}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const BASE={bike:9,auto:8,car:6}, MINSPD=10;
+let riding=false,g=null,buf=[],last=0,pos=null,prev=null,speed=null,rideN=0,watch=null,lock=null,cnt=0,cnt0=0,mapHit=[],selId=null;
+
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(toast.h);toast.h=setTimeout(()=>t.classList.remove('on'),2200)}
+function dist(a,b,c,d){const R=6371000,r=Math.PI/180,x=(c-a)*r,y=(d-b)*r*Math.cos((a+c)/2*r);return R*Math.hypot(x,y)}
+const pri=p=>Math.round(p.hits*p.sev);
+const gm=p=>`https://www.google.com/maps?q=${p.lat.toFixed(6)},${p.lon.toFixed(6)}`;
+
+function addPoint(lat,lon,sev,test){
+  let n=null,best=10;
+  for(const p of S.pts){const d=dist(lat,lon,p.lat,p.lon);if(d<=best){best=d;n=p}}
+  if(n){n.hits++;n.sev=Math.max(n.sev,sev);n.t=Date.now()}
+  else S.pts.push({id:Date.now()+Math.random(),lat,lon,hits:1,sev,t:Date.now(),veh:S.cfg.veh,test:!!test});
+  save();refresh();
+}
+function trigger(sev){
+  if(!pos){toast('Pothole felt, but GPS has no fix yet');return}
+  addPoint(pos.lat,pos.lon,sev);rideN++;
+  $('sRide').textContent=rideN;
+  $('lastHit').textContent='Pothole saved at '+new Date().toLocaleTimeString()+' (strength '+sev.toFixed(1)+')';
+  toast('Pothole detected');try{navigator.vibrate&&navigator.vibrate(120)}catch(e){}
+}
+
+function onMotion(e){
+  const a=e.accelerationIncludingGravity;if(!a||a.x==null)return;
+  const t=performance.now()/1000;cnt++;
+  if(!g)g={x:a.x,y:a.y,z:a.z};
+  g.x=g.x*.97+a.x*.03;g.y=g.y*.97+a.y*.03;g.z=g.z*.97+a.z*.03;
+  const m=Math.hypot(g.x,g.y,g.z)||9.81;
+  const v=((a.x-g.x)*g.x+(a.y-g.y)*g.y+(a.z-g.z)*g.z)/m;
+  $('meter').style.width=Math.min(100,Math.abs(v)*6)+'%';
+  buf.push({t,v});while(buf.length&&t-buf[0].t>.5)buf.shift();
+  if(t-last<1.2)return;
+  let mx=buf[0],mn=buf[0];
+  for(const b of buf){if(b.v>mx.v)mx=b;if(b.v<mn.v)mn=b}
+  const p2p=mx.v-mn.v,sp=speed==null?20:speed;
+  const thr=BASE[S.cfg.veh]*(1.5-.1*S.cfg.sens)*Math.min(1.5,Math.max(.8,.6+sp/50));
+  if(p2p>=thr&&Math.abs(mx.t-mn.t)<=.25){
+    if(S.cfg.needSpeed&&!(speed!=null&&speed>=MINSPD))return;
+    last=t;buf=[];trigger(p2p);
+  }
+}
+function onGeo(p){
+  const c=p.coords,t=p.timestamp;
+  if(c.speed!=null&&!isNaN(c.speed))speed=c.speed*3.6;
+  else if(prev&&t-prev.t>500)speed=dist(prev.lat,prev.lon,c.latitude,c.longitude)/((t-prev.t)/1000)*3.6;
+  prev={lat:c.latitude,lon:c.longitude,t};
+  pos={lat:c.latitude,lon:c.longitude};
+  $('sSpeed').textContent=speed==null?'–':Math.round(speed);
+  chip('cGps','GPS ±'+Math.round(c.accuracy)+' m','ok');
+}
+function diag(m){$('diag').textContent=m}
+function chip(id,txt,cls){const e=$(id);e.textContent=txt;e.className='chip '+(cls||'')}
+
+async function start(){
+  try{if(window.DeviceMotionEvent&&DeviceMotionEvent.requestPermission){const r=await DeviceMotionEvent.requestPermission();if(r!=='granted'){toast('Motion access was denied');return}}}catch(e){}
+  if(!navigator.geolocation){toast('This browser has no location access');return}
+  g=null;buf=[];rideN=0;cnt=0;cnt0=performance.now();$('sRide').textContent=0;
+  diag(window.self!==window.top?'This page is running inside another page, which often blocks sensors. If nothing works, open it directly in your browser.':'');
+  addEventListener('devicemotion',onMotion);
+  chip('cGps','Waiting for GPS…');chip('cSen','Waiting for sensor…');
+  watch=navigator.geolocation.watchPosition(onGeo,er=>{chip('cGps',er.code===1?'Location blocked':er.code===2?'No GPS signal':'GPS timed out','err');diag(er.code===1?'Location was denied. If no permission prompt appeared, the browser is blocking it because this page is embedded. Open the link directly in Chrome or Safari.':'Location error: '+er.message)},{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
+  try{lock=await navigator.wakeLock.request('screen')}catch(e){}
+  riding=true;$('go').textContent='Stop ride';$('go').classList.add('stop');
+  clearTimeout(start.h);
+  start.h=setTimeout(()=>{if(riding&&cnt===0){chip('cSen','No motion data','err');diag('No motion data received. Open the link directly in Chrome (Android) or Safari (iPhone) and allow Motion and Orientation access in the browser or site settings.')}},3000);
+  start.hz=setInterval(()=>{if(!riding)return;const hz=Math.round(cnt/((performance.now()-cnt0)/1000));if(cnt>0)chip('cSen','Sensor '+hz+' Hz','ok');cnt=0;cnt0=performance.now()},2000);
+}
+function stop(){
+  removeEventListener('devicemotion',onMotion);
+  if(watch!=null)navigator.geolocation.clearWatch(watch);
+  try{lock&&lock.release()}catch(e){}
+  clearInterval(start.hz);riding=false;speed=null;$('sSpeed').textContent='–';$('meter').style.width='0';
+  $('go').textContent='Start ride';$('go').classList.remove('stop');
+  chip('cGps','GPS off');chip('cSen','Sensor off');
+  toast(rideN+' pothole'+(rideN===1?'':'s')+' found this ride');
+}
+$('go').onclick=()=>riding?stop():start();
+
+$('test').onclick=()=>{
+  const b=pos||{lat:12.9716,lon:77.5946};
+  addPoint(b.lat+(Math.random()-.5)*.002,b.lon+(Math.random()-.5)*.002,8+Math.random()*12,true);
+  toast('Test pothole added');
+};
+$('veh').value=S.cfg.veh;$('sens').value=S.cfg.sens;$('needSpeed').checked=S.cfg.needSpeed;$('sensV').textContent=S.cfg.sens;
+$('veh').onchange=e=>{S.cfg.veh=e.target.value;save()};
+$('sens').oninput=e=>{S.cfg.sens=+e.target.value;$('sensV').textContent=S.cfg.sens;save()};
+$('needSpeed').onchange=e=>{S.cfg.needSpeed=e.target.checked;save()};
+
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  for(const n of['ride','map','rep'])$('t-'+n).classList.toggle('hide',n!==b.dataset.t);
+  refresh();
+});
+
+function colorOf(p){return `hsl(${Math.round(45*(1-Math.min(pri(p)/60,1)))},85%,50%)`}
+function drawMap(){
+  const c=$('map');if(!c.offsetWidth)return;
+  const r=c.getBoundingClientRect(),d=devicePixelRatio||1;c.width=r.width*d;c.height=r.height*d;
+  const x=c.getContext('2d');x.scale(d,d);
+  const cs=getComputedStyle(document.documentElement),W=r.width,H=r.height;
+  x.fillStyle=cs.getPropertyValue('--card');x.fillRect(0,0,W,H);
+  x.strokeStyle=cs.getPropertyValue('--line');x.lineWidth=1;
+  for(let i=1;i<6;i++){x.beginPath();x.moveTo(W*i/6,0);x.lineTo(W*i/6,H);x.moveTo(0,H*i/6);x.lineTo(W,H*i/6);x.stroke()}
+  mapHit=[];
+  const P=S.pts.map(p=>[p.lat,p.lon]);if(pos)P.push([pos.lat,pos.lon]);
+  x.fillStyle=cs.getPropertyValue('--mut');x.font='13px system-ui';
+  if(!P.length){x.textAlign='center';x.fillText('No potholes yet. Start a ride or add a test pothole.',W/2,H/2);return}
+  const la0=P.reduce((s,p)=>s+p[0],0)/P.length,k=Math.cos(la0*Math.PI/180);
+  const xs=P.map(p=>p[1]*k),ys=P.map(p=>-p[0]);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const span=Math.max(x1-x0,y1-y0,.0006),sc=(Math.min(W,H)-70)/span;
+  const ox=W/2-((x0+x1)/2)*sc,oy=H/2-((y0+y1)/2)*sc;
+  const pr=(lat,lon)=>[lon*k*sc+ox,-lat*sc+oy];
+  for(const p of S.pts){
+    const [px,py]=pr(p.lat,p.lon),rad=7+Math.min(p.hits,6)*2;
+    x.beginPath();x.arc(px,py,rad,0,7);x.fillStyle=colorOf(p);x.globalAlpha=.85;x.fill();x.globalAlpha=1;
+    if(p.id===selId){x.lineWidth=3;x.strokeStyle=cs.getPropertyValue('--fg');x.stroke()}
+    mapHit.push({x:px,y:py,p});
+  }
+  if(pos){const [px,py]=pr(pos.lat,pos.lon);x.beginPath();x.arc(px,py,7,0,7);x.fillStyle='#2f7cf6';x.fill();x.lineWidth=3;x.strokeStyle='#fff';x.stroke()}
+  x.textAlign='left';x.fillStyle=cs.getPropertyValue('--mut');x.fillText('N ↑',10,20);
+}
+$('map').onclick=e=>{
+  const r=e.target.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
+  let b=null,bd=28;for(const h of mapHit){const d=Math.hypot(h.x-mx,h.y-my);if(d<bd){bd=d;b=h.p}}
+  selId=b?b.id:null;drawMap();showSel(b);
+};
+function showSel(p){
+  const s=$('sel');if(!p){s.classList.add('hide');return}
+  s.classList.remove('hide');
+  s.innerHTML=`<b>${p.hits} hit${p.hits>1?'s':''}, strength ${p.sev.toFixed(1)}</b>${p.test?' (test)':''}<br><small class="sub">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</small><div class="row" style="margin-top:8px"><a class="btn" href="${gm(p)}" target="_blank" rel="noopener">Open in Google Maps</a><button class="btn" id="del">Not a pothole</button></div>`;
+  $('del').onclick=()=>del(p.id);
+}
+function del(id){S.pts=S.pts.filter(p=>p.id!==id);selId=null;save();refresh();showSel(null)}
+
+function refresh(){
+  $('sAll').textContent=S.pts.length;
+  drawMap();
+  const L=[...S.pts].sort((a,b)=>pri(b)-pri(a));
+  $('list').innerHTML=L.length?L.map((p,i)=>`<div class="item"><div><b>${i+1}. ${p.hits} hit${p.hits>1?'s':''}, strength ${p.sev.toFixed(1)}</b>${p.test?' (test)':''}<small>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)} · ${new Date(p.t).toLocaleDateString()}</small><a href="${gm(p)}" target="_blank" rel="noopener">Open in Google Maps</a></div><button class="x" data-id="${p.id}">Not a pothole</button></div>`).join(''):'<p class="sub">Nothing here yet. Start a ride to find potholes.</p>';
+  document.querySelectorAll('#list .x').forEach(b=>b.onclick=()=>del(+b.dataset.id));
+  $('csv').value=['rank,latitude,longitude,hits,strength,priority,last_seen,map_link',...L.map((p,i)=>[i+1,p.lat.toFixed(6),p.lon.toFixed(6),p.hits,p.sev.toFixed(1),pri(p),new Date(p.t).toISOString().slice(0,10),gm(p)].join(','))].join('\n');
+}
+$('copy').onclick=async()=>{
+  const ta=$('csv');
+  try{await navigator.clipboard.writeText(ta.value);toast('Report copied')}
+  catch(e){ta.select();try{document.execCommand('copy');toast('Report copied')}catch(_){toast('Press and hold the text to copy')}}
+};
+$('clear').onclick=()=>{
+  const b=$('clear');
+  if(b.dataset.arm){S.pts=[];selId=null;save();refresh();b.textContent='Clear all';delete b.dataset.arm;return}
+  b.dataset.arm=1;b.textContent='Tap again to confirm';setTimeout(()=>{b.textContent='Clear all';delete b.dataset.arm},3000);
+};
+addEventListener('resize',drawMap);
+refresh();
+</script>
+</body>
+</html>
